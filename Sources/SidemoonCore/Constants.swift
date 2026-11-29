@@ -135,6 +135,8 @@ public enum Constants {
         public static let fileIdLength = 8
         /// How many sessions' scratchpads are remembered; the oldest are forgotten first.
         public static let rememberedScratchpads = 200
+        /// Room for processes started while the list of pids is read.
+        public static let processListSlack = 64
         public static let maxTranscriptTailBytes = 4 << 20
         /// Read first when only the last record matters; the full tail is the fallback.
         public static let turnProbeTailBytes = 256 << 10
@@ -159,6 +161,11 @@ public enum Constants {
         public static let backgroundResumeVerify: TimeInterval = 60
         public static let pollInterval: TimeInterval = 0.5
         public static let headlessRun: TimeInterval = 300
+        /// A chat's run: long enough for real work (a transcription, a long build), the same as a message may wait
+        /// for a busy session (`Timing.busyWaitLimit` in the companion).
+        public static let chatRun: TimeInterval = 30 * 60
+        /// How often a chat run Sidemoon took over after a restart is checked for having ended.
+        public static let leftoverRunPoll: TimeInterval = 2
         public static let channelReconnect: TimeInterval = 2
         public static let channelDeliveryAck: TimeInterval = 5
         /// After the channel helper confirmed a delivery: how long an idle session has to show it took the
