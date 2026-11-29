@@ -45,7 +45,8 @@ public final class Engine: @unchecked Sendable {
     public init(socketPath: String = Constants.Paths.socketPath, runner: ClaudeRunner = SystemClaudeRunner(),
                 registry: SessionRegistry = SessionRegistry(homeFolderMemory: .supportFolder()),
                 pickupWait: TimeInterval = Constants.Timeouts.channelPickupWait, newSessionArguments: [String] = [],
-                chats: ChatBook = .supportFolder(), chatFolder: String = Constants.Paths.chatFolder, chatArguments: [String] = []) {
+                chats: ChatBook = .supportFolder(), chatFolder: String = Constants.Paths.chatFolder, chatArguments: [String] = [],
+                chatRuns: ChatRuns = .system) {
         self.socketPath = socketPath
         self.runner = runner
         self.registry = registry
@@ -54,6 +55,7 @@ public final class Engine: @unchecked Sendable {
         self.chats = chats
         self.chatFolder = chatFolder
         self.chatArguments = chatArguments
+        self.chatRuns = chatRuns
         registry.hideRuns(in: chatFolder)
         chats.all.forEach { registry.setChat($0.session) }
     }
@@ -76,6 +78,8 @@ public final class Engine: @unchecked Sendable {
         let fd = try UnixSocket.listen(path: socketPath)
         lock.withLock { listenFD = fd }
         Thread.detachNewThread { [self] in acceptLoop(fd) }
+        // A chat's run from before Sidemoon restarted may still be working: it is followed, and its answer shown.
+        Thread.detachNewThread { [self] in adoptLeftoverChatRuns() }
         Thread.detachNewThread { [self] in
             while true {
                 refreshAgents()
@@ -661,6 +665,48 @@ public final class Engine: @unchecked Sendable {
     /// Chats with a run under way. One run at a time per chat: a second message is refused as busy, and the
     /// companion sends it once the first has answered, as for any busy session.
     private var runningChats: Set<String> = []
+    /// Finds a chat's run that this engine did not start (Sidemoon quit or restarted while it worked).
+    let chatRuns: ChatRuns
+    /// Chats whose leftover run is being followed until it ends.
+    private var followedChats: Set<String> = []
+
+    /// At start: every chat whose conversation is still being continued by a run from before is followed.
+    func adoptLeftoverChatRuns() {
+        for record in chats.all {
+            guard let conversation = record.claudeSessionId, let pid = chatRuns.find(conversation) else { continue }
+            follow(record.id, conversation: conversation, pid: pid)
+        }
+    }
+
+    /// Shows the chat as working while a run this engine did not start continues its conversation; when the run ends,
+    /// its answer is read from Claude Code's transcript and shown, like any other answer. Messages sent meanwhile
+    /// get "busy", so they wait their turn instead of starting a second run on the same conversation.
+    private func follow(_ chatId: String, conversation: String, pid: Int32) {
+        guard lock.withLock({ followedChats.insert(chatId).inserted }) else { return }
+        if var working = registry.session(chatId) ?? chats.chat(chatId)?.session {
+            working.state = .working
+            registry.setChat(working)
+        }
+        Thread.detachNewThread { [self] in
+            while chatRuns.isAlive(pid) { Thread.sleep(forTimeInterval: Constants.Timeouts.leftoverRunPoll) }
+            let now = Date()
+            var reply: String?
+            if case let .found(path) = TranscriptReader.locate(sessionId: conversation, hint: nil) {
+                reply = TranscriptReader.finalTurnText(transcriptPath: path, promptId: nil)
+            }
+            let record = chats.chat(chatId)
+            var after = registry.session(chatId) ?? record?.session ?? Session(id: chatId)
+            after.state = .idle
+            if let reply, reply != record?.lastReply {
+                chats.update(chatId, claudeSessionId: conversation, reply: reply, at: now)
+                after.lastReply = reply
+                after.lastReplyAt = now
+                after.lastEventAt = now
+            }
+            registry.setChat(after)
+            lock.withLock { _ = followedChats.remove(chatId) }
+        }
+    }
 
     /// One `claude -p` run in the chat folder that continues the chat's conversation (`--resume`), or starts it,
     /// with the images inline and the files copied into the chat folder where the run may read them. Only reading
@@ -673,6 +719,13 @@ public final class Engine: @unchecked Sendable {
         guard runner.isInstalled else { return fail("the claude command was not found") }
         let started = lock.withLock { runningChats.insert(s.id).inserted }
         guard started else { return .failure(.busy(s.id), sessionId: s.id, route: .headless) }
+        // A run from before a restart still continues this conversation: a second one would only queue behind it
+        // and time out. The message waits its turn instead, and that run is followed so its answer is shown.
+        if let conversation = record.claudeSessionId, let pid = chatRuns.find(conversation) {
+            lock.withLock { _ = runningChats.remove(s.id) }
+            follow(s.id, conversation: conversation, pid: pid)
+            return .failure(.busy(s.id), sessionId: s.id, route: .headless)
+        }
         let placed: [String]
         do {
             try ChatFolder.prepare(chatFolder)
@@ -759,7 +812,7 @@ public final class Engine: @unchecked Sendable {
         let handle = RunHandle()
         lock.withLock { runs[chatId] = handle }
         defer { lock.withLock { if runs[chatId] === handle { runs[chatId] = nil } } }
-        let r = runner.run(args, cwd: chatFolder, stdin: input, timeout: Constants.Timeouts.headlessRun, handle: handle)
+        let r = runner.run(args, cwd: chatFolder, stdin: input, timeout: Constants.Timeouts.chatRun, handle: handle)
         return (r, Engine.parseStream(r.stdout), handle)
     }
 

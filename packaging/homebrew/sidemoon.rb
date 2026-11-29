@@ -1,7 +1,7 @@
 # Not published in a tap yet (see README.md in this folder). Update version and sha256 with each release.
 cask "sidemoon" do
-  version "1.0.9"
-  sha256 "280f47722d95724f84596888f534a51ab9cac7a768f43b9e49c249ef4e2dadc7"
+  version "1.0.10"
+  sha256 "fdffb04a4c5144032570821e30cc686c0464dedd5919a351fcecb2e686a6401e"
 
   url "https://github.com/EdonZo/sidemoon/releases/download/v#{version}/Sidemoon-#{version}.dmg",
       verified: "github.com/EdonZo/sidemoon/"
