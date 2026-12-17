@@ -82,7 +82,9 @@ public final class Engine: @unchecked Sendable {
         Thread.detachNewThread { [self] in adoptLeftoverChatRuns() }
         Thread.detachNewThread { [self] in
             while true {
-                refreshAgents()
+                // A thread of our own has no autorelease pool that empties: without this, every listing and every
+                // transcript read stays in memory for as long as Sidemoon runs (seen: 37 GB after 4.5 days).
+                autoreleasepool { refreshAgents() }
                 Thread.sleep(forTimeInterval: Constants.Timeouts.agentsRefreshInterval)
             }
         }
@@ -95,10 +97,13 @@ public final class Engine: @unchecked Sendable {
 
     @discardableResult
     public func refreshAgents() -> [AgentInfo]? {
-        let r = runner.run(Constants.ClaudeCLI.agentsArgs, cwd: nil, stdin: nil, timeout: Constants.Timeouts.cliCommand)
-        guard r.status == 0, let agents = AgentInfo.parseList(r.stdout) else { return nil }
-        registry.applyAgents(agents)
-        return agents
+        // Also called in the loops that wait on a delivery: what it reads is released each time, not when they end.
+        autoreleasepool {
+            let r = runner.run(Constants.ClaudeCLI.agentsArgs, cwd: nil, stdin: nil, timeout: Constants.Timeouts.cliCommand)
+            guard r.status == 0, let agents = AgentInfo.parseList(r.stdout) else { return nil }
+            registry.applyAgents(agents)
+            return agents
+        }
     }
 
     // MARK: Socket handling
@@ -688,7 +693,9 @@ public final class Engine: @unchecked Sendable {
             registry.setChat(working)
         }
         Thread.detachNewThread { [self] in
-            while chatRuns.isAlive(pid) { Thread.sleep(forTimeInterval: Constants.Timeouts.leftoverRunPoll) }
+            while autoreleasepool(invoking: { chatRuns.isAlive(pid) }) {
+                Thread.sleep(forTimeInterval: Constants.Timeouts.leftoverRunPoll)
+            }
             let now = Date()
             var reply: String?
             if case let .found(path) = TranscriptReader.locate(sessionId: conversation, hint: nil) {
