@@ -72,6 +72,10 @@ struct BubbleView: View {
             VStack(spacing: 0) {
                 header
                 hairline
+                if let info = model.headerInfo {
+                    infoCard(info).padding(.horizontal, Design.Space.bubbleHorizontal).padding(.vertical, Design.Space.bubbleVertical)
+                    hairline
+                }
                 if let error = model.currentError { errorRow(error); hairline }
                 else if model.needsConnection, model.target?.kind != .chat {
                     setupRow(Design.Copy.notConnectedTitle, Design.Copy.notConnectedAdvice); hairline
@@ -160,7 +164,7 @@ struct BubbleView: View {
         } else if model.isCreatingSession {
             NewSessionView(model: model)
         } else if model.isPickingSession {
-            SessionPicker(model: model, openInTerminal: actions.openInTerminal) { model.closeSessionList() }
+            SessionPicker(model: model, openInTerminal: actions.openInTerminal, copyText: actions.copyText) { model.closeSessionList() }
         } else {
             content
         }
@@ -182,6 +186,10 @@ struct BubbleView: View {
     }
 
     // MARK: Header
+
+    private func infoCard(_ info: SessionInfo) -> some View {
+        SessionInfoCard(info: info, script: model.openScript(for: info), copyText: actions.copyText, openInTerminal: actions.openInTerminal)
+    }
 
     private var header: some View {
         let state = MascotState(model)
@@ -207,6 +215,11 @@ struct BubbleView: View {
             }
             .buttonStyle(PressStyle())
             .help(Design.Copy.sessionHelp)
+            if model.info(for: model.targetId) != nil {
+                iconButton(model.headerInfo == nil ? "info.circle" : "info.circle.fill", help: Design.Copy.Info.help, disabled: false) {
+                    model.toggleHeaderInfo()
+                }
+            }
 
             let stateText = ReadoutText(state.label, color: state == .reply ? .signal : (state == .error ? .problem : .mute))
             // The model the session answers with, small and quiet, where it fits whole; otherwise only the state.
@@ -218,8 +231,10 @@ struct BubbleView: View {
                     }
                     stateText
                 }
+                .layoutPriority(1)
             } else {
-                stateText
+                // Before the empty part takes its share, so it is only cut short when there is no room.
+                stateText.layoutPriority(1)
             }
             // The empty part of the header moves the window, like a title bar.
             Color.clear
@@ -822,6 +837,73 @@ struct GuideCard: View {
     }
 }
 
+/// A session's folder and id, and the command that opens it in Claude Code, each with a way to copy it.
+struct SessionInfoCard: View {
+    let info: SessionInfo
+    /// What Open in Terminal runs; nil where it cannot, or should not, open the session.
+    let script: String?
+    let copyText: (String) -> Void
+    let openInTerminal: (String) -> Void
+    /// The text just copied, for a moment.
+    @State private var copied: String?
+
+    var body: some View {
+        let copy = Design.Copy.Info.self
+        VStack(alignment: .leading, spacing: Design.Space.m) {
+            field(copy.sessionId, info.id)
+            if let folder = info.folder {
+                VStack(alignment: .leading, spacing: Design.Space.xs) {
+                    ReadoutText(copy.folder)
+                    CommandText(text: folder)
+                }
+            }
+            if let command = info.command { field(copy.command, command) }
+            Text(copy.note(info.way))
+                .font(.proseSmall)
+                .foregroundStyle(Color.mute)
+                .fixedSize(horizontal: false, vertical: true)
+            if let script {
+                button(Design.Copy.Unreachable.openInTerminal, primary: true) { openInTerminal(script) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func field(_ label: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: Design.Space.xs) {
+            ReadoutText(label)
+            HStack(spacing: Design.Space.s) {
+                CommandText(text: text).help(text)
+                button(copied == text ? Design.Copy.Info.copied : Design.Copy.Info.copy, primary: false) {
+                    copyText(text)
+                    copied = text
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(CompanionConstants.Timing.copiedConfirmation))
+                        if copied == text { copied = nil }
+                    }
+                }
+            }
+        }
+    }
+
+    private func button(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.text(Design.TypeScale.small, weight: .medium))
+                .foregroundStyle(primary ? Color.paper : Color.ink)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, Design.Space.l)
+                .frame(height: Design.Bubble.buttonHeight)
+                .background(RoundedRectangle(cornerRadius: Design.Radius.control).fill(primary ? Color.ink : Color.clear))
+                .overlay(RoundedRectangle(cornerRadius: Design.Radius.control)
+                    .strokeBorder(primary ? Color.clear : Color.line, lineWidth: Design.Bubble.hairline))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
 /// A command to paste in a terminal, set in a quiet block and selectable.
 struct CommandText: View {
     let text: String
@@ -1036,6 +1118,7 @@ struct SessionPicker: View {
     @Bindable var model: CompanionModel
     /// Opens the Terminal app with a script (a row's "Open in Terminal").
     var openInTerminal: (String) -> Void = { _ in }
+    var copyText: (String) -> Void = { _ in }
     /// Shows this row's actions as if the pointer were on it (previews).
     var hoveredRow: String?
     let onPick: () -> Void
@@ -1081,8 +1164,16 @@ struct SessionPicker: View {
                                    hide: { model.hideSession(row.id) },
                                    unhide: { model.unhideSession(row.id) },
                                    openInTerminal: row.isBackground ? { open(row.id) } : nil,
+                                   showInfo: row.isChat ? nil : { model.toggleInfo(row.id) },
+                                   infoOpen: row.id == model.infoSessionId,
                                    forceHover: row.id == hoveredRow)
                         .id(row.id)
+                    if row.id == model.infoSessionId, let info = model.info(for: row.id) {
+                        SessionInfoCard(info: info, script: model.openScript(for: info), copyText: copyText,
+                                        openInTerminal: openInTerminal)
+                            .padding(.horizontal, Design.Space.m)
+                            .padding(.vertical, Design.Space.m)
+                    }
                 }
             }
             HStack(spacing: Design.Space.l) {
@@ -1324,6 +1415,9 @@ struct SessionRowView: View {
     var unhide: () -> Void = {}
     /// Nil where the session kind has no terminal to open from here.
     var openInTerminal: (() -> Void)?
+    /// Opens or closes the session's details; nil for a chat, which has none.
+    var showInfo: (() -> Void)?
+    var infoOpen = false
     /// Shows the actions as if the pointer were on the row (previews).
     var forceHover = false
     @State private var hovering = false
@@ -1358,19 +1452,13 @@ struct SessionRowView: View {
             if row.hidden {
                 actionPill(Design.Copy.Hidden.unhide, help: Design.Copy.Hidden.unhideHelp, action: unhide)
             } else if active {
+                if let showInfo {
+                    actionIcon(infoOpen ? "info.circle.fill" : "info.circle", help: Design.Copy.Info.help,
+                               label: Design.Copy.Info.help, action: showInfo)
+                }
                 if let openInTerminal {
-                    Button(action: openInTerminal) {
-                        Image(systemName: "apple.terminal")
-                            .font(.system(size: Design.Bubble.rowActionIcon, weight: .medium))
-                            .foregroundStyle(Color.ink)
-                            .frame(width: Design.Bubble.pillHeight, height: Design.Bubble.pillHeight)
-                            .overlay(RoundedRectangle(cornerRadius: Design.Radius.control)
-                                .strokeBorder(Color.line, lineWidth: Design.Bubble.hairline))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressStyle())
-                    .help(Design.Copy.Hidden.openInTerminalHelp)
-                    .accessibilityLabel(Design.Copy.Unreachable.openInTerminal)
+                    actionIcon("apple.terminal", help: Design.Copy.Hidden.openInTerminalHelp,
+                               label: Design.Copy.Unreachable.openInTerminal, action: openInTerminal)
                 }
                 if row.canHide { actionPill(Design.Copy.Hidden.hide, help: Design.Copy.Hidden.hideHelp, action: hide) }
             }
@@ -1386,6 +1474,21 @@ struct SessionRowView: View {
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: row.hidden ? Design.Copy.Hidden.unhide : Design.Copy.Hidden.hide) { row.hidden ? unhide() : hide() }
+    }
+
+    private func actionIcon(_ symbol: String, help: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: Design.Bubble.rowActionIcon, weight: .medium))
+                .foregroundStyle(Color.ink)
+                .frame(width: Design.Bubble.pillHeight, height: Design.Bubble.pillHeight)
+                .overlay(RoundedRectangle(cornerRadius: Design.Radius.control)
+                    .strokeBorder(Color.line, lineWidth: Design.Bubble.hairline))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .help(help)
+        .accessibilityLabel(label)
     }
 
     private func actionPill(_ title: String, help: String, action: @escaping () -> Void) -> some View {

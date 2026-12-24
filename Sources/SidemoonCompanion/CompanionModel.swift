@@ -80,11 +80,44 @@ public final class CompanionModel {
     /// Claude Code's own way to show one in a terminal; any other kind is reopened through the launcher as before.
     public func terminalPlan(for id: String) -> TerminalReopen.Plan {
         let session = sessions.first { $0.id == id }
+        let account = ClaudeAccount.folder(transcriptPath: session?.transcriptPath)
         if let session, session.kind == .background {
             return TerminalReopen.attachPlan(shortId: session.agentId ?? SessionID.short(id), folder: session.cwd,
-                                             claude: claudePath, checks: pathChecks)
+                                             claude: claudePath, account: account, checks: pathChecks)
         }
-        return TerminalReopen.plan(sessionId: id, folder: session?.cwd, launcher: launcherPath, checks: pathChecks)
+        return TerminalReopen.plan(sessionId: id, folder: session?.cwd, launcher: launcherPath, account: account, checks: pathChecks)
+    }
+
+    /// The session whose details are open: under the header, or under its row in the list.
+    public private(set) var infoSessionId: String?
+
+    /// What the (i) shows for a session; nil for a chat, which has no (i).
+    public func info(for id: String?) -> SessionInfo? {
+        sessions.first { $0.id == id }.flatMap { SessionInfo($0, checks: pathChecks) }
+    }
+
+    /// The details to show under the header: the target's, while the conversation shows.
+    public var headerInfo: SessionInfo? {
+        guard infoSessionId == targetId, !isPickingSession, !isShowingSettings, !isCreatingSession else { return nil }
+        return info(for: targetId)
+    }
+
+    /// What the details' Open in Terminal runs; nil when one click cannot or should not open the session.
+    public func openScript(for info: SessionInfo) -> String? {
+        guard info.canOpen, case let .open(script) = terminalPlan(for: info.id) else { return nil }
+        return script
+    }
+
+    /// The (i) on a session's row.
+    public func toggleInfo(_ id: String) { infoSessionId = infoSessionId == id ? nil : id }
+
+    /// The (i) in the header: from another page it goes back to the conversation and opens there.
+    public func toggleHeaderInfo() {
+        let showing = headerInfo != nil
+        guard closeNewSession() else { return }
+        closeSettings()
+        closeSessionList()
+        infoSessionId = showing ? nil : targetId
     }
 
     /// What reopens a session in a terminal through Sidemoon's channel, ready to paste.
@@ -113,7 +146,8 @@ public final class CompanionModel {
     public func reopenInTerminal() -> TerminalReopen.Plan {
         let id = errorSessionId ?? targetId
         let session = sessions.first { $0.id == id }
-        let plan = TerminalReopen.plan(sessionId: id, folder: session?.cwd, launcher: launcherPath, checks: pathChecks)
+        let plan = TerminalReopen.plan(sessionId: id, folder: session?.cwd, launcher: launcherPath,
+                                       account: ClaudeAccount.folder(transcriptPath: session?.transcriptPath), checks: pathChecks)
         if case let .folderGone(folder) = plan { status.handle(.failed(.folderGone(folder))) }
         return plan
     }
@@ -331,11 +365,13 @@ public final class CompanionModel {
         guard closeNewSession() else { return }
         isShowingSettings = false
         isPickingSession = true
+        infoSessionId = nil
         let ids = rows.map(\.id)
         highlightedSession = ids.first { $0 == targetId } ?? ids.first
     }
 
     public func closeSessionList() {
+        if isPickingSession { infoSessionId = nil }
         isPickingSession = false
         highlightedSession = nil
     }
@@ -732,6 +768,7 @@ public final class CompanionModel {
     private func switchTarget(to id: String, automatic: Bool) {
         // A capture held for the old target is never sent to the new one.
         discardHeldCapture()
+        infoSessionId = nil
         targetId = id
         targetIsAutomatic = automatic
         unreadSessions.remove(id)

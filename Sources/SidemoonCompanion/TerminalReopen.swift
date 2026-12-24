@@ -34,35 +34,42 @@ public enum TerminalReopen {
         case installLauncher
     }
 
-    public static func plan(sessionId: String?, folder: String?, launcher: String, checks: PathChecks) -> Plan {
+    public static func plan(sessionId: String?, folder: String?, launcher: String, account: String? = nil,
+                            checks: PathChecks) -> Plan {
         guard checks.isExecutable(launcher) else { return .installLauncher }
         if let folder, !folder.isEmpty, !checks.folderExists(folder) { return .folderGone(folder) }
-        return .open(script: script(sessionId: sessionId, folder: folder, launcher: launcher))
+        return .open(script: script(sessionId: sessionId, folder: folder, launcher: launcher, account: account))
     }
 
     /// A background session (`claude --bg`) is opened with `claude attach <short id>`, Claude Code's own way to show
     /// one in a terminal: it keeps running in the background either way, and no launcher is involved. A folder that
     /// is gone is explained instead, as for the other kinds.
-    public static func attachPlan(shortId: String, folder: String?, claude: String, checks: PathChecks) -> Plan {
+    public static func attachPlan(shortId: String, folder: String?, claude: String, account: String? = nil,
+                                  checks: PathChecks) -> Plan {
         if let folder, !folder.isEmpty, !checks.folderExists(folder) { return .folderGone(folder) }
-        return .open(script: attachScript(shortId: shortId, claude: claude))
+        return .open(script: attachScript(shortId: shortId, claude: claude, account: account))
     }
 
     /// The script for `attachPlan`. An id with anything but hex digits is left out, and Claude Code then says what
     /// it takes.
-    public static func attachScript(shortId: String, claude: String) -> String {
+    public static func attachScript(shortId: String, claude: String, account: String? = nil) -> String {
         let c = CompanionConstants.TerminalOpen.self
         var command = "exec \(ShellQuote.single(claude)) \(Constants.ClaudeCLI.attachCommand)"
         if !shortId.isEmpty, shortId.allSatisfy({ $0.isHexDigit }) { command += " \(ShellQuote.single(shortId))" }
-        return [c.shebang, command].joined(separator: "\n") + "\n"
+        return ([c.shebang] + accountLines(account) + [command]).joined(separator: "\n") + "\n"
+    }
+
+    /// Runs Claude Code as the account the session belongs to; nothing for the usual one.
+    private static func accountLines(_ account: String?) -> [String] {
+        account.map { ["export \(Constants.ClaudeCLI.configFolderVariable)=\(ShellQuote.single($0))"] } ?? []
     }
 
     /// The script: go to the session's folder (or stop with one readable line if that fails), then reopen the
     /// session through the launcher. A session id with anything but hex digits and dashes is left out, and
     /// Claude Code then lists the sessions to pick from.
-    public static func script(sessionId: String?, folder: String?, launcher: String) -> String {
+    public static func script(sessionId: String?, folder: String?, launcher: String, account: String? = nil) -> String {
         let c = CompanionConstants.TerminalOpen.self
-        var lines = [c.shebang]
+        var lines = [c.shebang] + accountLines(account)
         if let folder, !folder.isEmpty {
             let q = ShellQuote.single(folder)
             let message = ShellQuote.single(Design.Copy.Unreachable.scriptFolderFailed)

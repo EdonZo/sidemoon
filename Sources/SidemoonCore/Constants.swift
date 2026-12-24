@@ -248,6 +248,11 @@ public enum Constants {
         /// `claude attach <short id>` opens a background session in a terminal.
         public static let attachCommand = "attach"
         public static let shortIdLength = 8
+        /// Names the folder Claude Code keeps an account's settings and sessions in, when not the usual one.
+        public static let configFolderVariable = "CLAUDE_CONFIG_DIR"
+        public static let usualConfigFolderName = ".claude"
+        /// The folder of transcripts inside it.
+        public static let projectsFolderName = "projects"
         /// Flags a user adds to an interactive launch so the Sidemoon channel loads.
         public static let channelLaunchFlags = ["--mcp-config", "--dangerously-load-development-channels"]
         /// The value that follows the channel flag: the channel server's name.
