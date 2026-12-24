@@ -401,6 +401,84 @@ private func settle(until condition: () -> Bool, timeout: TimeInterval = 2) asyn
     }
 }
 
+@Suite struct SessionInfoTests {
+    private let home = "/Users/me"
+    private func make(_ kind: SessionKind, _ state: SessionState = .idle, cwd: String? = "/Users/me/it's here",
+                      transcript: String? = "/Users/me/.claude/projects/-p/x.jsonl") -> Session {
+        var s = Session(id: first)
+        s.kind = kind
+        s.state = state
+        s.cwd = cwd
+        s.transcriptPath = transcript
+        return s
+    }
+    private func info(_ s: Session, checks: PathChecks = .everythingExists) -> SessionInfo? {
+        SessionInfo(s, checks: checks, home: home)
+    }
+
+    @Test func eachKindGetsTheCommandThatOpensIt() {
+        var bg = make(.background)
+        bg.agentId = "abcd1234"
+        #expect(info(bg)?.command == "claude attach abcd1234")
+        #expect(info(bg)?.canOpen == true)
+
+        let ended = info(make(.interactive, .ended))
+        #expect(ended?.command == "cd '/Users/me/it'\\''s here' && claude --resume \(first)")
+        #expect(ended?.way == .resume && ended?.canOpen == true)
+    }
+
+    @Test func aSessionStillOpenInATerminalIsNotOpenedTwice() {
+        let open = info(make(.interactive))
+        #expect(open?.way == .closeFirst && open?.command != nil && open?.canOpen == false)
+    }
+
+    @Test func aSessionOfAnotherAccountNamesItsFolder() {
+        let other = "/Users/me/.claude_apps/projects/-p/x.jsonl"
+        #expect(info(make(.interactive, .ended, cwd: nil, transcript: other))?.command
+                == "CLAUDE_CONFIG_DIR='/Users/me/.claude_apps' claude --resume \(first)")
+        #expect(ClaudeAccount.folder(transcriptPath: "/somewhere/else.jsonl", home: home) == nil)
+        #expect(ClaudeAccount.folder(transcriptPath: nil, home: home) == nil)
+        let script = TerminalReopen.attachScript(shortId: "abcd1234", claude: "/bin/claude", account: "/Users/me/.claude_apps")
+        #expect(script == "#!/bin/sh\nexport CLAUDE_CONFIG_DIR='/Users/me/.claude_apps'\nexec '/bin/claude' attach 'abcd1234'\n")
+    }
+
+    @Test func aGoneFolderAndAChatOfferNoCommand() {
+        let gone = PathChecks(folderExists: { _ in false }, isExecutable: { _ in true })
+        #expect(info(make(.background), checks: gone)?.way == .folderGone)
+        #expect(info(make(.background), checks: gone)?.command == nil)
+        #expect(info(make(.chat)) == nil)
+    }
+
+    @Test func anIdThatIsNotOneIsNeverPutInACommand() {
+        var s = Session(id: "x; rm -rf ~")
+        s.state = .ended
+        #expect(info(s)?.command == nil)
+        s.kind = .background
+        #expect(info(s)?.command == nil)
+    }
+
+    @MainActor @Test func theDetailsCloseWithTheirPage() {
+        let engine = FakeEngine()
+        engine.list = [session(first, age: 1), session(second, age: 2)]
+        let (m, _) = model(engine)
+        m.startEngine()
+        m.selectTarget(first)
+        m.toggleHeaderInfo()
+        #expect(m.headerInfo?.id == first)
+        m.toggleHeaderInfo()
+        #expect(m.headerInfo == nil)
+        m.toggleHeaderInfo()
+        m.openSessionList()
+        #expect(m.infoSessionId == nil)
+        m.toggleInfo(second)
+        #expect(m.infoSessionId == second && m.headerInfo == nil)
+        m.toggleHeaderInfo()
+        #expect(!m.isPickingSession && m.headerInfo?.id == first)
+        m.selectTarget(second)
+        #expect(m.headerInfo == nil)
+    }
+}
+
 @MainActor
 @Suite struct HiddenModelTests {
     /// Hiding the target hides its row only: the target stays (`TargetRule`), and Undo puts the row back.

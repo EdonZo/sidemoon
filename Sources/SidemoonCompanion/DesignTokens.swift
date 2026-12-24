@@ -929,6 +929,24 @@ public enum Design {
         }
 
         /// Hiding sessions from the list. Nothing is done to the session itself.
+        /// The (i): a session's id, and the command that opens it in Claude Code.
+        public enum Info {
+            public static let help = "Session ID, and how to open it in Claude Code"
+            public static let sessionId = "Session ID"
+            public static let folder = "Folder"
+            public static let command = "Open it in Claude Code"
+            public static let copy = "Copy"
+            public static let copied = "Copied"
+            public static func note(_ way: SessionInfo.Way) -> String {
+                switch way {
+                case .attach: return "Paste it in any terminal. The session keeps running in the background when you leave."
+                case .resume: return "Paste it in any terminal to pick the session up where it ended."
+                case .closeFirst: return "If this session is still open in a terminal, close it there first. Then paste this to pick it up."
+                case .folderGone: return "Its folder no longer exists, so Claude Code cannot open it."
+                }
+            }
+        }
+
         public enum Hidden {
             public static let hide = "Hide"
             public static let hideHelp = "Hide this session from the list. Nothing happens to the session, and it comes "

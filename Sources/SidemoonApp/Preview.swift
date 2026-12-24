@@ -191,6 +191,8 @@ enum Preview {
     static let keptOnlyVariable = "SIDEMOON_PREVIEW_KEPT_ONLY"
     /// Set to render only the model previews (the setting, /model in a chat, models in the list and the header).
     static let modelsOnlyVariable = "SIDEMOON_PREVIEW_MODELS_ONLY"
+    /// Set to render only the session details previews (the card under the header, and in the list).
+    static let infoOnlyVariable = "SIDEMOON_PREVIEW_INFO_ONLY"
     /// Set to render only the Stop previews.
     static let stopOnlyVariable = "SIDEMOON_PREVIEW_STOP_ONLY"
     /// How long the preview's held captures wait before counting on: longer than the whole render.
@@ -266,6 +268,7 @@ enum Preview {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if ProcessInfo.processInfo.environment[keptOnlyVariable] != nil { renderKeptCaptures(to: dir); return }
         if ProcessInfo.processInfo.environment[modelsOnlyVariable] != nil { renderModels(to: dir); return }
+        if ProcessInfo.processInfo.environment[infoOnlyVariable] != nil { renderNewSessionAndHidden(to: dir); return }
         if ProcessInfo.processInfo.environment[stopOnlyVariable] != nil { renderStop(to: dir); return }
         renderBadges(to: dir)
         if ProcessInfo.processInfo.environment[badgesOnlyVariable] != nil { return }
@@ -787,6 +790,17 @@ enum Preview {
             let listed = model(PreviewEngine(sessions: PreviewEngine.several), theme: theme)
             listed.selectTarget(session)
             snapshot(picker(listed, hoveredRow: hovered), dark: dark, to: dir.appendingPathComponent("new-picker-hover-\(look).png"))
+
+            // The (i): a background session's details in the list, then an ended one's under the header.
+            listed.openSessionList()
+            listed.toggleInfo(hovered)
+            snapshot(picker(listed, hoveredRow: hovered), dark: dark, to: dir.appendingPathComponent("info-row-\(look).png"))
+            listed.closeSessionList()
+            listed.selectTarget(PreviewEngine.several[1].id)
+            listed.toggleHeaderInfo()
+            bubbleSnapshot(listed, actions: noop, dark: dark, to: dir.appendingPathComponent("info-header-\(look).png"))
+            listed.selectTarget(session)
+            if ProcessInfo.processInfo.environment[infoOnlyVariable] != nil { continue }
 
             // Just hidden: Undo at the top. Then the list with the hidden ones shown.
             listed.openSessionList()
